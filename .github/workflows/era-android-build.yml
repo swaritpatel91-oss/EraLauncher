@@ -1,0 +1,121 @@
+name: ERA Android Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: era-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and verify ERA APK
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    env:
+      ERA_KEYSTORE_BASE64: ${{ secrets.ERA_KEYSTORE_BASE64 }}
+      ERA_KEYSTORE_PASSWORD: ${{ secrets.ERA_KEYSTORE_PASSWORD }}
+      ERA_KEY_ALIAS: ${{ secrets.ERA_KEY_ALIAS }}
+      ERA_KEY_PASSWORD: ${{ secrets.ERA_KEY_PASSWORD }}
+      CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+      ERA_VERSION_CODE: ${{ vars.ERA_VERSION_CODE }}
+    steps:
+      - name: Checkout ERA source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK, NDK and CMake
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;29.0.14206865" \
+            "cmake;3.22.1"
+
+      - name: Restore native engine dependencies
+        run: bash .github/scripts/bootstrap-native-deps.sh
+
+      - name: Save native dependency provenance
+        uses: actions/upload-artifact@v4
+        with:
+          name: ERA-native-deps-lock
+          path: native-deps.lock
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Set up Gradle 8.14.5
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.5'
+
+      - name: Build playable full-runtime debug APK
+        run: gradle :app_mojo:assembleFullDebug --no-daemon --stacktrace
+
+      - name: Verify APK package, alignment and signature
+        shell: bash
+        run: |
+          APK="app_mojo/build/outputs/apk/full/debug/app_mojo-full-debug.apk"
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | grep -q "package: name='com.eralauncher.mobile.debug'"
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -p 4 "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$APK"
+          sha256sum "$APK" | tee ERA-debug-apk.sha256
+
+      - name: Upload verified debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ERA-Launcher-debug-apk
+          path: |
+            app_mojo/build/outputs/apk/full/debug/app_mojo-full-debug.apk
+            ERA-debug-apk.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Prepare ERA release signing key
+        if: ${{ env.ERA_KEYSTORE_BASE64 != '' && env.ERA_KEYSTORE_PASSWORD != '' && env.ERA_KEY_ALIAS != '' && env.ERA_KEY_PASSWORD != '' }}
+        shell: bash
+        run: |
+          echo "$ERA_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/era-release-key.jks"
+          test -s "$RUNNER_TEMP/era-release-key.jks"
+          echo "ERA_KEYSTORE_PATH=$RUNNER_TEMP/era-release-key.jks" >> "$GITHUB_ENV"
+
+      - name: Build signed full-runtime release APK
+        if: ${{ env.ERA_KEYSTORE_BASE64 != '' && env.ERA_KEYSTORE_PASSWORD != '' && env.ERA_KEY_ALIAS != '' && env.ERA_KEY_PASSWORD != '' }}
+        run: gradle :app_mojo:assembleFullRelease --no-daemon --stacktrace
+
+      - name: Verify signed release APK
+        if: ${{ env.ERA_KEYSTORE_BASE64 != '' && env.ERA_KEYSTORE_PASSWORD != '' && env.ERA_KEY_ALIAS != '' && env.ERA_KEY_PASSWORD != '' }}
+        shell: bash
+        run: |
+          APK="app_mojo/build/outputs/apk/full/release/app_mojo-full-release.apk"
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | grep -q "package: name='com.eralauncher.mobile'"
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -p 4 "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$APK"
+          sha256sum "$APK" | tee ERA-release-apk.sha256
+
+      - name: Upload signed release APK
+        if: ${{ env.ERA_KEYSTORE_BASE64 != '' && env.ERA_KEYSTORE_PASSWORD != '' && env.ERA_KEY_ALIAS != '' && env.ERA_KEY_PASSWORD != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ERA-Launcher-signed-release-apk
+          path: |
+            app_mojo/build/outputs/apk/full/release/app_mojo-full-release.apk
+            ERA-release-apk.sha256
+          if-no-files-found: error
+          retention-days: 90
