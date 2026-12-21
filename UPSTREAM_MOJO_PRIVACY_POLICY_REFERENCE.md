@@ -1,0 +1,11 @@
+# Upstream MojoLauncher privacy-policy reference — not the ERA policy
+
+This file is retained only as an upstream source reference. It is not the privacy policy for ERA Launcher. Use `PRIVACY_POLICY.md` as the ERA draft and complete the required review before public release.
+
+---
+
+# MojoLauncher Privacy Policy
+1. This app does not send any sensitive data, and uses network only for downloading game resources, mods or other content.
+2. This app does not collect any sensitive data while you are running the game.
+3. Some sensitive data is stored in crash reports after the game crashes, but it's not shared to the developer or any third parties
+4. MojoLauncher developers reserve the right to update this privacy policy without prior notification.
